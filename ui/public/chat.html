@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>AI Chat</title>
+  <style>
+    body { font-family: Arial; margin: 0; display: flex; flex-direction: column; height: 100vh; }
+    #messages { flex: 1; padding: 1rem; overflow-y: auto; }
+    .msg { margin: 0.5rem 0; padding: 0.5rem; border-radius: 8px; max-width: 80%; }
+    .customer { background: #3b82f6; color: white; align-self: flex-end; margin-left: auto; }
+    .agent { background: #e5e7eb; align-self: flex-start; }
+    #input { display: flex; padding: 1rem; }
+    input { flex: 1; padding: 0.75rem; border: 1px solid #ccc; border-radius: 8px; }
+    button { margin-left: 0.5rem; padding: 0.75rem 1rem; background: #3b82f6; color: white; border: none; border-radius: 8px; }
+  </style>
+</head>
+<body>
+  <div id="messages"></div>
+  <div id="input">
+    <input id="msg" placeholder="Type a message..." />
+    <button onclick="send()">Send</button>
+  </div>
+
+  <script>
+    const ws = new WebSocket('wss://YOUR_WEBSOCKET.execute-api.region.amazonaws.com/prod');
+    const messages = document.getElementById('messages');
+    const input = document.getElementById('msg');
+
+    ws.onopen = () => {
+      const urlParams = new URLSearchParams(window.location.search);
+      const claimId = urlParams.get('claim_id') || prompt('Enter Claim ID (or leave blank for new):');
+      ws.send(JSON.stringify({ action: '$connect', claim_id: claimId }));
+    };
+
+    ws.onmessage = (e) => {
+      const data = JSON.parse(e.data);
+      const div = document.createElement('div');
+      div.className = `msg ${data.type === 'agent' ? 'agent' : 'customer'}`;
+      div.innerHTML = data.message;
+      messages.appendChild(div);
+      messages.scrollTop = messages.scrollHeight;
+    };
+
+    function send() {
+      if (input.value.trim()) {
+        ws.send(JSON.stringify({ action: 'sendmessage', message: input.value }));
+        input.value = '';
+      }
+    }
+
+    input.addEventListener('keypress', (e) => { if (e.key === 'Enter') send(); });
+  </script>
+</body>
+</html>

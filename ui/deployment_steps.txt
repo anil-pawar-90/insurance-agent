@@ -1,0 +1,9 @@
+*** Run Locally
+cd ui
+npm install
+npm start
+
+
+**** Deploy to AWS
+npm run build
+aws s3 sync build/ s3://your-claim-web-bucket --delete

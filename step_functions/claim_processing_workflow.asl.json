@@ -1,0 +1,195 @@
+{
+  "Comment": "End-to-end insurance claim processing with AI + HITL",
+  "StartAt": "InitializeClaim",
+  "States": {
+    "InitializeClaim": {
+      "Type": "Pass",
+      "Result": {
+        "status": "PROCESSING",
+        "fraud_score": 0,
+        "risk_level": "UNKNOWN",
+        "requires_hitl": false
+      },
+      "ResultPath": "$.workflow",
+      "Next": "GatherRequiredData"
+    },
+
+    "GatherRequiredData": {
+      "Type": "Task",
+      "Resource": "arn:aws:lambda:REGION:ACCOUNT:function:DataGathererLambda",
+      "Parameters": {
+        "claim_id.$": "$.claim_id",
+        "channel.$": "$.channel"
+      },
+      "ResultPath": "$.gathered",
+      "Next": "AllDataCollected?"
+    },
+
+    "AllDataCollected?": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.gathered.complete",
+          "BooleanEquals": true,
+          "Next": "RunFraudDetection"
+        }
+      ],
+      "Default": "AskCustomerForMoreInfo"
+    },
+
+    "AskCustomerForMoreInfo": {
+      "Type": "Task",
+      "Resource": "arn:aws:lambda:REGION:ACCOUNT:function:NotificationLambda",
+      "Parameters": {
+        "action": "MORE_INFO_NEEDED",
+        "claim_id.$": "$.claim_id",
+        "missing_fields.$": "$.gathered.missing"
+      },
+      "Next": "WaitForCustomerResponse"
+    },
+
+    "WaitForCustomerResponse": {
+      "Type": "Wait",
+      "Seconds": 86400,
+      "Next": "GatherRequiredData"
+    },
+
+    "RunFraudDetection": {
+      "Type": "Task",
+      "Resource": "arn:aws:lambda:REGION:ACCOUNT:function:FraudDetectorLambda",
+      "Parameters": {
+        "claim_id.$": "$.claim_id"
+      },
+      "ResultPath": "$.fraud",
+      "Next": "EvaluateFraudRisk"
+    },
+
+    "EvaluateFraudRisk": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.fraud.score",
+          "NumericGreaterThanEquals": 70,
+          "Next": "RouteToHumanReview"
+        },
+        {
+          "Variable": "$.fraud.score",
+          "NumericGreaterThanEquals": 40,
+          "Next": "FlagForManualReview"
+        }
+      ],
+      "Default": "AutoApproveClaim"
+    },
+
+    "RouteToHumanReview": {
+      "Type": "Task",
+      "Resource": "arn:aws:lambda:REGION:ACCOUNT:function:HITLHandlerLambda",
+      "Parameters": {
+        "action": "ASSIGN_APPROVER",
+        "claim_id.$": "$.claim_id",
+        "reason": "HIGH_FRAUD_RISK",
+        "fraud_score.$": "$.fraud.score"
+      },
+      "ResultPath": "$.hitl",
+      "Next": "WaitForApproverDecision"
+    },
+
+    "FlagForManualReview": {
+      "Type": "Pass",
+      "Result": {
+        "risk_level": "MEDIUM",
+        "requires_hitl": false
+      },
+      "ResultPath": "$.workflow",
+      "Next": "AutoApproveClaim"
+    },
+
+    "WaitForApproverDecision": {
+      "Type": "Wait",
+      "SecondsPath": "$.hitl.timeout_seconds",
+      "Next": "CheckApprovalStatus"
+    },
+
+    "CheckApprovalStatus": {
+      "Type": "Task",
+      "Resource": "arn:aws:lambda:REGION:ACCOUNT:function:HITLHandlerLambda",
+      "Parameters": {
+        "action": "CHECK_STATUS",
+        "claim_id.$": "$.claim_id"
+      },
+      "ResultPath": "$.approval",
+      "Next": "ApprovalDecision?"
+    },
+
+    "ApprovalDecision?": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.approval.decision",
+          "StringEquals": "APPROVED",
+          "Next": "ProcessPayment"
+        },
+        {
+          "Variable": "$.approval.decision",
+          "StringEquals": "REJECTED",
+          "Next": "RejectClaim"
+        }
+      ],
+      "Default": "WaitForApproverDecision"
+    },
+
+    "AutoApproveClaim": {
+      "Type": "Task",
+      "Resource": "arn:aws:lambda:REGION:ACCOUNT:function:NotificationLambda",
+      "Parameters": {
+        "action": "CLAIM_APPROVED",
+        "claim_id.$": "$.claim_id",
+        "amount.$": "$.gathered.estimated_amount"
+      },
+      "Next": "ProcessPayment"
+    },
+
+    "ProcessPayment": {
+      "Type": "Task",
+      "Resource": "arn:aws:lambda:REGION:ACCOUNT:function:PaymentSimulatorLambda",
+      "Parameters": {
+        "claim_id.$": "$.claim_id",
+        "amount.$": "$.gathered.estimated_amount"
+      },
+      "ResultPath": "$.payment",
+      "Next": "NotifyPaymentSuccess"
+    },
+
+    "NotifyPaymentSuccess": {
+      "Type": "Task",
+      "Resource": "arn:aws:lambda:REGION:ACCOUNT:function:NotificationLambda",
+      "Parameters": {
+        "action": "PAYMENT_PROCESSED",
+        "claim_id.$": "$.claim_id",
+        "amount.$": "$.payment.amount"
+      },
+      "Next": "FinalizeClaim"
+    },
+
+    "RejectClaim": {
+      "Type": "Task",
+      "Resource": "arn:aws:lambda:REGION:ACCOUNT:function:NotificationLambda",
+      "Parameters": {
+        "action": "CLAIM_REJECTED",
+        "claim_id.$": "$.claim_id",
+        "reason.$": "$.approval.reason"
+      },
+      "Next": "FinalizeClaim"
+    },
+
+    "FinalizeClaim": {
+      "Type": "Task",
+      "Resource": "arn:aws:lambda:REGION:ACCOUNT:function:UpdateClaimStatusLambda",
+      "Parameters": {
+        "claim_id.$": "$.claim_id",
+        "final_status": "CLOSED"
+      },
+      "End": true
+    }
+  }
+}
